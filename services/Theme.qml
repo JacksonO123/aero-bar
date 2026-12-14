@@ -85,19 +85,23 @@ Singleton {
             name: "Graphite",
             tint: "#333333",
             intensity: 0.42,
-            transparency: true
+            transparency: true,
+            spotlightAnimations: true
         })
 
     property string previewName
     property color previewTint
     property real previewIntensity
     property bool previewTransparency
+    property bool previewSpotlightAnimations
 
     // saved can be null while the shell is torn down
     readonly property string colorName: dialogOpen ? previewName : saved?.name ?? defaults.name
     readonly property color tint: dialogOpen ? previewTint : saved?.tint ?? defaults.tint
     readonly property real intensity: dialogOpen ? previewIntensity : saved?.intensity ?? defaults.intensity
     readonly property bool transparency: dialogOpen ? previewTransparency : saved?.transparency ?? defaults.transparency
+
+    readonly property bool spotlightAnimations: dialogOpen ? previewSpotlightAnimations : saved?.spotlightAnimations ?? defaults.spotlightAnimations
 
     readonly property color glassColor: transparency ? Qt.rgba(tint.r, tint.g, tint.b, intensity) : ColorUtils.interpolateColors(Qt.rgba(0.78, 0.81, 0.85, 1), tint, 0.25 + intensity)
 
@@ -116,6 +120,7 @@ Singleton {
         previewTint = saved.tint;
         previewIntensity = saved.intensity;
         previewTransparency = saved.transparency;
+        previewSpotlightAnimations = saved.spotlightAnimations;
         dialogScreen = screenName || Screens.focused;
         dialogOpen = true;
         syncMix();
@@ -167,6 +172,7 @@ Singleton {
         saved.tint = previewTint.toString();
         saved.intensity = previewIntensity;
         saved.transparency = previewTransparency;
+        saved.spotlightAnimations = previewSpotlightAnimations;
         dialogOpen = false;
     }
 
@@ -185,6 +191,7 @@ Singleton {
             property string tint: root.defaults.tint
             property real intensity: root.defaults.intensity
             property bool transparency: root.defaults.transparency
+            property bool spotlightAnimations: root.defaults.spotlightAnimations
         }
     }
 

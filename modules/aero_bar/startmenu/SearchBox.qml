@@ -4,6 +4,8 @@ Item {
     id: root
 
     property alias text: input.text
+    property alias placeholder: hint.text
+    property alias fontSize: input.font.pixelSize
     readonly property bool focused: input.activeFocus
 
     function focusInput() {
@@ -46,11 +48,12 @@ Item {
         clip: true
 
         Text {
+            id: hint
             anchors.verticalCenter: parent.verticalCenter
             visible: input.text === ""
             text: "Search programs and files"
             color: "#8a8a8a"
-            font.pixelSize: 12
+            font.pixelSize: input.font.pixelSize
             font.italic: true
         }
     }

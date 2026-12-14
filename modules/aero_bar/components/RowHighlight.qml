@@ -8,6 +8,7 @@ Rectangle {
     property bool hot: false
     property bool selected: false
     property bool glass: false
+    property bool animated: true
 
     property color hotColor: "#e5f3fb"
     property color hotBorderColor: "#b8d6fb"
@@ -46,18 +47,21 @@ Rectangle {
     }
 
     Behavior on opacity {
+        enabled: root.animated
         NumberAnimation {
             duration: 110
         }
     }
 
     Behavior on color {
+        enabled: root.animated
         ColorAnimation {
             duration: 110
         }
     }
 
     Behavior on border.color {
+        enabled: root.animated
         ColorAnimation {
             duration: 110
         }

@@ -5,6 +5,7 @@ Item {
 
     default property alias content: frame.content
     property string title: ""
+    property bool showCloseButton: true
 
     signal closeClicked
 
@@ -29,6 +30,7 @@ Item {
     }
 
     CloseButton {
+        visible: root.showCloseButton
         anchors.right: parent.right
         anchors.rightMargin: 6
         y: 1

@@ -140,9 +140,18 @@ Variants {
                 }
             }
 
+            CheckBox {
+                id: animations
+                x: 20
+                y: mixer.y + mixer.height + 10
+                text: "Enable Spotlight animations"
+                checked: Theme.spotlightAnimations
+                onToggled: checked => Theme.previewSpotlightAnimations = checked
+            }
+
             DialogFooter {
                 id: footer
-                y: mixer.y + mixer.height + 16
+                y: animations.y + animations.height + 16
                 width: parent.width
 
                 leading: Row {
