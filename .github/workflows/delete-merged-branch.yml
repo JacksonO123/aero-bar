@@ -1,0 +1,28 @@
+name: Delete merged branch
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  contents: write
+
+jobs:
+  delete-branch:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete source branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [[ "$HEAD_REPOSITORY" != "$REPOSITORY" ]]; then
+            echo "Skipping branch from fork: $HEAD_REPOSITORY:$BRANCH"
+            exit 0
+          fi
+
+          ENCODED_BRANCH=$(jq -nr --arg branch "$BRANCH" '$branch | split("/") | map(@uri) | join("/")')
+          gh api --method DELETE "repos/$REPOSITORY/git/refs/heads/$ENCODED_BRANCH"
