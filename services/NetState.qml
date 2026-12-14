@@ -1,6 +1,7 @@
 pragma Singleton
 
 import Quickshell
+import Quickshell.Io
 import Quickshell.Networking
 import QtQuick
 
@@ -42,6 +43,34 @@ Singleton {
     readonly property string badge: !connected ? "error" : limited ? "warning" : ""
 
     property int panesOpen: 0
+
+    FileView {
+        id: preferences
+        path: Quickshell.statePath("network.json")
+        blockLoading: true
+        blockWrites: true
+        onAdapterUpdated: writeAdapter()
+
+        adapter: JsonAdapter {
+            id: saved
+            property var wifiEnabled: null
+        }
+
+        property bool restorePending: true
+        readonly property bool readyToRestore: restorePending && root.wifiDevice !== null && typeof saved.wifiEnabled === "boolean"
+        onReadyToRestoreChanged: {
+            if (readyToRestore) {
+                restorePending = false;
+                Networking.wifiEnabled = saved.wifiEnabled;
+            }
+        }
+    }
+
+    function setWifiEnabled(enabled: bool): void {
+        preferences.restorePending = false;
+        saved.wifiEnabled = enabled;
+        Networking.wifiEnabled = enabled;
+    }
 
     Binding {
         target: root.wifiDevice

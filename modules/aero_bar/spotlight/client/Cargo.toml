@@ -1,0 +1,12 @@
+[package]
+name = "spotlight"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+json = "0.12"
+lexopt = "0.3"
+libc = "0.2"
+percent-encoding = "2"
+shlex = "1"

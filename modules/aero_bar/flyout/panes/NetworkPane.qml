@@ -239,7 +239,7 @@ FlyoutPane {
                 anchors.verticalCenter: parent.verticalCenter
                 text: "On"
                 checked: Networking.wifiEnabled
-                onToggled: checked => Networking.wifiEnabled = checked
+                onToggled: checked => NetState.setWifiEnabled(checked)
             }
         }
 

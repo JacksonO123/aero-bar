@@ -13,8 +13,10 @@ import "modules/aero_bar/peek"
 import "modules/aero_bar/wallpaper"
 import "modules/aero_bar/account"
 import "modules/aero_bar/session"
+import "modules/aero_bar/spotlight"
 
 ShellRoot {
+    Spotlight {}
     Bar {}
     StartMenu {}
     ThemeDialog {}

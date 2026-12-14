@@ -2,7 +2,6 @@ pragma Singleton
 
 import Quickshell
 import QtQuick
-import "../utils/path.js" as PathUtils
 import "../utils/constants.js" as Constants
 
 // appIds: window classes from `hyprctl clients`, matched case-insensitively
@@ -11,7 +10,10 @@ Singleton {
 
     property var apps: [
         {
-            cmd: [PathUtils.pathRelativeToHome(".local/bin/spotlight"), "--config", PathUtils.pathRelativeToHome(".config/jotto-utils/spotlight/desktop.conf")],
+            cmd: [
+                Quickshell.env("HOME") + "/.local/bin/spotlight",
+                "--config", "~/.config/jotto-utils/spotlight/desktop.conf"
+            ],
             name: "Search",
             img: Qt.resolvedUrl("../assets/magnifying-glass-icon-reflect.png"),
             offset: 10,
