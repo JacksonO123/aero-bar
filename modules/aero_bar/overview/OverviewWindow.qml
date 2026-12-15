@@ -5,6 +5,7 @@ Item {
     id: win
 
     required property var overview
+    required property int index
     required property string address
     required property string cls
     required property string title
@@ -33,54 +34,52 @@ Item {
     readonly property var geo: target ?? lastTarget
 
     readonly property bool dragging: overview.dragInfo !== null && overview.dragInfo.address === address
-    readonly property bool animate: !dragging && !overview.resizing
+    readonly property var movingCard: overview.movingCards[wsId] ?? null
+    readonly property bool animate: !movingCard && !dragging && !overview.resizing
     readonly property bool resizingThis: overview.resizeInfo !== null && overview.resizeInfo.address === address
     readonly property bool focused: overview.focusedAddress === address
     readonly property bool swapTarget: overview.dropTarget !== null && overview.dropTarget.type === "swap" && overview.dropTarget.address === address
 
-    property real vx: geo.x
-    property real vy: geo.y
-    property real vw: geo.w
-    property real vh: geo.h
-
-    function rebind() {
-        vx = Qt.binding(() => win.geo.x);
-        vy = Qt.binding(() => win.geo.y);
-        vw = Qt.binding(() => win.geo.w);
-        vh = Qt.binding(() => win.geo.h);
+    x: {
+        if (dragging) {
+            return overview.pointer.x - overview.dragInfo.offX;
+        }
+        if (movingCard?.entry) {
+            return movingCard.x + (geo.x - movingCard.entry.x);
+        }
+        return geo.x;
     }
+    y: dragging ? overview.pointer.y - overview.dragInfo.offY : geo.y
+    width: geo.w
+    height: geo.h
 
     component Glide: NumberAnimation {
         duration: 300
         easing.type: Easing.OutCubic
     }
 
-    Behavior on vx {
+    Behavior on x {
         enabled: win.animate
         Glide {}
     }
 
-    Behavior on vy {
+    Behavior on y {
         enabled: win.animate
         Glide {}
     }
 
-    Behavior on vw {
+    Behavior on width {
         enabled: win.animate
         Glide {}
     }
 
-    Behavior on vh {
+    Behavior on height {
         enabled: win.animate
         Glide {}
     }
 
-    x: vx
-    y: vy
-    width: vw
-    height: vh
     visible: target !== null || dragging
-    z: dragging ? 1000 : floating ? 300 - Math.min(focusHistoryId, 200) : 10
+    z: dragging ? 1000 : (movingCard?.lifted ? 500 : 0) + (floating ? 300 - Math.min(focusHistoryId, 200) : 10)
 
     property real hoverT: mouseArea.containsMouse && !overview.interacting ? 1 : 0
     property real swapT: swapTarget ? 1 : 0
@@ -101,15 +100,15 @@ Item {
         }
     }
 
-    readonly property real borderW: vw > 60 ? 2.5 : 1.5
-    readonly property real captionH: vh >= 46 ? Math.max(8, Math.min(13, vh * 0.12)) : Math.max(2, vh * 0.08)
-    readonly property real iconSize: Math.max(10, Math.min(44, Math.min(vw - 2 * borderW, vh - captionH - borderW) * 0.46))
+    readonly property real borderW: width > 60 ? 2.5 : 1.5
+    readonly property real captionH: height >= 46 ? Math.max(8, Math.min(13, height * 0.12)) : Math.max(2, height * 0.08)
+    readonly property real iconSize: Math.max(10, Math.min(44, Math.min(width - 2 * borderW, height - captionH - borderW) * 0.46))
 
     Item {
         id: body
         anchors.fill: parent
         scale: win.dragging ? 1.06 : 1
-        opacity: win.spawned ? (win.dragging ? 0.93 : 1) : 0
+        opacity: win.spawned ? (win.dragging ? 0.55 : 1) : 0
 
         Behavior on scale {
             NumberAnimation {
@@ -275,7 +274,7 @@ Item {
             height: Math.max(10, Math.min(13, win.captionH))
             radius: 2
             // hidden on the resize band, so the top-right corner can be grabbed
-            visible: win.vw >= 44 && win.vh >= 30 && (win.hoverT > 0.05 || hovered) && mouseArea.edge === ""
+            visible: win.width >= 44 && win.height >= 30 && (win.hoverT > 0.05 || hovered) && mouseArea.edge === ""
             opacity: Math.max(win.hoverT, hovered ? 1 : 0)
             lit: true
             onClicked: win.overview.closeWindow(win.address)
@@ -412,6 +411,7 @@ Item {
             if (finished === "move") {
                 win.overview.endDrag(win, p.x, p.y, false);
             } else if (finished === "resize") {
+                win.overview.updateResize(p.x, p.y);
                 win.overview.endResize(false);
             } else if (finished === "pending") {
                 win.overview.focusWindow(win.address);

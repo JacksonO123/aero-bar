@@ -2,7 +2,6 @@ import QtQuick
 import Quickshell.Widgets
 import "../components"
 import "../../../services"
-import "../../../utils/constants.js" as Constants
 import "../../../utils/path.js" as PathUtils
 import "../../../utils/aurora.js" as Aurora
 
@@ -11,14 +10,13 @@ Item {
 
     required property var overview
     required property int wsId
-    required property string name
 
     readonly property var entry: overview.layout.byId[wsId] ?? null
     readonly property real headerH: overview.headerH
-    readonly property bool active: overview.activeWorkspaceIds.includes(wsId)
-    readonly property bool focusedWs: overview.focusedWorkspaceId === wsId
-    readonly property bool dropHot: overview.dropTarget !== null && overview.dropTarget.wsId === wsId && overview.dropTarget.type !== "swap"
-    readonly property int windowCount: overview.windowCounts[wsId] ?? 0
+    readonly property bool active: entry?.active ?? false
+    readonly property bool focusedWs: entry?.focused ?? false
+    readonly property bool dropHot: overview.dropTarget !== null && overview.dropTarget.wsId === wsId && overview.dropTarget.type === "move"
+    readonly property int windowCount: entry?.count ?? 0
 
     property real hoverT: hover.hovered && !overview.interacting ? 1 : 0
     property real dropT: dropHot ? 1 : 0
@@ -28,7 +26,12 @@ Item {
     readonly property real s: entry ? entry.scale : 0
     readonly property string wallpaper: entry ? Wallpaper.pathFor(entry.mon.name) : ""
 
-    x: entry ? entry.x : 0
+    property bool carrying: false
+    readonly property bool lifted: overview.liftedCard === card
+    property real previewX: NaN
+    readonly property bool sliding: slide.running
+    x: isNaN(previewX) ? (entry?.x ?? 0) : previewX
+    z: lifted ? 400 : 0
     y: entry ? entry.y - headerH : 0
     width: entry ? entry.deskW : 0
     height: entry ? entry.deskH + headerH : 0
@@ -40,7 +43,17 @@ Item {
     }
 
     Behavior on x {
-        Glide {}
+        enabled: !card.carrying
+        NumberAnimation {
+            id: slide
+            duration: 190
+            easing.type: Easing.OutCubic
+            onRunningChanged: {
+                if (!running) {
+                    Qt.callLater(card.overview.finishWorkspaceMotion);
+                }
+            }
+        }
     }
 
     Behavior on y {
@@ -82,7 +95,7 @@ Item {
         width: parent.width
         horizontalAlignment: Text.AlignHCenter
         elide: Text.ElideRight
-        text: card.name
+        text: card.entry?.name ?? ""
         color: "white"
         font.pixelSize: 11
         font.bold: card.focusedWs
@@ -266,9 +279,9 @@ Item {
 
         onHoveredChanged: {
             if (hovered) {
-                card.overview.cardHoveredWsId = card.wsId;
-            } else if (card.overview.cardHoveredWsId === card.wsId) {
-                card.overview.cardHoveredWsId = Constants.NO_WORKSPACE;
+                card.overview.hoveredCard = card;
+            } else if (card.overview.hoveredCard === card) {
+                card.overview.hoveredCard = null;
             }
         }
     }
@@ -276,7 +289,36 @@ Item {
     MouseArea {
         id: deskMouse
         anchors.fill: parent
-        cursorShape: Qt.PointingHandCursor
-        onClicked: card.overview.activateWorkspace(card.wsId)
+        property point start
+        property real grabX
+        preventStealing: true
+        cursorShape: card.carrying ? Qt.ClosedHandCursor : card.wsId > 0 ? Qt.OpenHandCursor : Qt.PointingHandCursor
+        onPressed: mouse => {
+            grabX = mouse.x;
+            start = mapToItem(card.overview.windowLayerItem, mouse.x, mouse.y);
+        }
+        onPositionChanged: mouse => {
+            if (!pressed || card.wsId <= 0) {
+                return;
+            }
+            const p = mapToItem(card.overview.windowLayerItem, mouse.x, mouse.y);
+            if (card.carrying || Math.abs(p.x - start.x) > 4) {
+                card.overview.updateWorkspaceDrag(card, p.x - grabX);
+            }
+        }
+        onReleased: mouse => {
+            if (card.carrying) {
+                const p = mapToItem(card.overview.windowLayerItem, mouse.x, mouse.y);
+                card.overview.updateWorkspaceDrag(card, p.x - grabX);
+                card.overview.endWorkspaceDrag(p.y < 0 || p.y > card.overview.layout.height);
+            } else if (containsMouse) {
+                card.overview.activateWorkspace(card.wsId);
+            }
+        }
+        onCanceled: {
+            if (card.carrying) {
+                card.overview.endWorkspaceDrag(true);
+            }
+        }
     }
 }
