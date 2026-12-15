@@ -5,6 +5,7 @@ import Quickshell
 import "../components"
 import "../../../services"
 import "../../../utils/constants.js" as Constants
+import "../../../utils/overview.js" as Overview
 
 Item {
     id: root
@@ -24,35 +25,23 @@ Item {
     readonly property real edgeMargin: 10
 
     readonly property string focusedAddress: HyprState.focusedAddress
-    readonly property var activeWorkspaceIds: HyprState.monitors.map(m => m.activeWorkspaceId)
-    readonly property int focusedWorkspaceId: HyprState.monitors.find(m => m.focused)?.activeWorkspaceId ?? Constants.NO_WORKSPACE
-    property var windowCounts: ({})
-    property var layout: ({
-            entries: [],
-            byId: ({}),
-            newCard: ({
-                    x: 0,
-                    y: 0,
-                    w: 0,
-                    h: 0
-                }),
-            width: 200,
-            height: 100
-        })
+    // Keep the snapshot stable during gestures and until Hyprland confirms a drop.
+    property var desks: []
+    readonly property var layout: computeLayout(desks, workspaceDrag?.startWidth ?? width)
 
+    property var workspaceDrag: null
+    property var movingCards: ({})
+    property Item liftedCard: null
+    readonly property string nextWorkspace: String(Overview.nextWorkspace(desks))
     property var dragInfo: null
     property var resizeInfo: null
     property var dropTarget: null
     property point pointer: Qt.point(0, 0)
-    property int cardHoveredWsId: Constants.NO_WORKSPACE
-    property var hoveredWindow: null
-
-    readonly property int hoveredWorkspaceId:
-        cardHoveredWsId !== Constants.NO_WORKSPACE
-            ? cardHoveredWsId
-            : (hoveredWindow ? hoveredWindow.wsId : Constants.NO_WORKSPACE)
+    property Item hoveredCard: null
+    property Item hoveredWindow: null
+    readonly property int hoveredWorkspaceId: hoveredCard?.wsId ?? hoveredWindow?.wsId ?? Constants.NO_WORKSPACE
     readonly property bool resizing: resizeInfo !== null
-    readonly property bool interacting: dragInfo !== null || resizeInfo !== null
+    readonly property bool interacting: workspaceDrag !== null || dragInfo !== null || resizeInfo !== null
     property bool syncPending: false
     // older snapshots predate our last dispatch and would undo optimistic updates
     property int requiredEpoch: 0
@@ -87,7 +76,7 @@ Item {
             HyprState.retain(true);
         } else {
             HyprState.release(true);
-            cardHoveredWsId = Constants.NO_WORKSPACE;
+            hoveredCard = null;
             hoveredWindow = null;
         }
     }
@@ -159,32 +148,40 @@ Item {
         }
     }
 
-    onWidthChanged: {
-        if (HyprState.loaded) {
-            layout = computeLayout(HyprState.workspaces);
-        }
-    }
-
     function sync() {
         syncPending = false;
-
-        const workspaces = HyprState.workspaces;
-        const known = new Set(workspaces.map(w => w.id));
         const counts = {};
-        for (const c of HyprState.clients) {
+        for (const c of HyprState.clients)
             counts[c.wsId] = (counts[c.wsId] ?? 0) + 1;
-        }
 
-        // before the models, so no delegate sees a workspace the layout lacks
-        layout = computeLayout(workspaces);
-        windowCounts = counts;
+        const monitors = {};
+        for (const m of HyprState.monitors)
+            monitors[m.id] = m;
+        const fallback = HyprState.monitors[0] ?? {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            reserved: [0, 0, 0, 0]
+        };
 
-        syncModel(wsModel, workspaces.map(w => ({
-                    wsId: w.id,
-                    name: w.name
+        desks = HyprState.workspaces.map(w => {
+            const mon = monitors[w.monitorId] ?? fallback;
+            const active = mon.activeWorkspaceId === w.id;
+            return {
+                wsId: w.id,
+                name: w.name,
+                tiledLayout: w.layout,
+                count: counts[w.id] ?? 0,
+                active,
+                focused: active && mon.focused,
+                mon
+            };
+        });
+        syncModel(wsModel, desks.map(e => ({
+                    wsId: e.wsId
                 })), "wsId");
-
-        syncModel(winModel, HyprState.clients.filter(c => known.has(c.wsId)).map(c => ({
+        syncModel(winModel, HyprState.clients.filter(c => layout.byId[c.wsId]).map(c => ({
                     address: c.address,
                     cls: c.cls,
                     title: c.title,
@@ -202,23 +199,18 @@ Item {
     // in place: delegates for unchanged keys survive, so their geometry animates
     function syncModel(model, items, key) {
         const wanted = new Set(items.map(item => item[key]));
-        for (let i = model.count - 1; i >= 0; i--) {
+        for (let i = model.count - 1; i >= 0; --i) {
             if (!wanted.has(model.get(i)[key])) {
                 model.remove(i);
             }
         }
 
-        for (let i = 0; i < items.length; i++) {
+        for (let i = 0; i < items.length; ++i) {
             const item = items[i];
-            let found = -1;
-            for (let k = i; k < model.count; k++) {
-                if (model.get(k)[key] === item[key]) {
-                    found = k;
-                    break;
-                }
-            }
-
-            if (found === -1) {
+            let found = i;
+            while (found < model.count && model.get(found)[key] !== item[key])
+                ++found;
+            if (found === model.count) {
                 model.insert(i, item);
             } else {
                 if (found !== i) {
@@ -229,36 +221,18 @@ Item {
         }
     }
 
-    function computeLayout(workspaces) {
-        const monitors = {};
-        for (const m of HyprState.monitors) {
-            monitors[m.id] = m;
-        }
-
-        const fallback = HyprState.monitors[0] ?? {
-            id: -1,
-            x: 0,
-            y: 0,
-            width: 1920,
-            height: 1080,
-            reserved: [0, 0, 0, 0]
-        };
-
+    function computeLayout(workspaces, availableWidth) {
         const entries = workspaces.map(w => {
-            const mon = monitors[w.monitorId] ?? fallback;
-            const aspect = mon.width / Math.max(1, mon.height);
+            const aspect = Math.max(1, w.mon.width) / Math.max(1, w.mon.height);
             const deskW = Math.min(maxDeskW, maxDeskH * aspect);
-            return {
-                wsId: w.id,
-                name: w.name,
-                mon,
+            return Object.assign({}, w, {
                 deskW,
                 deskH: deskW / aspect
-            };
+            });
         });
 
         const fixed = 2 * pad + newCardW + cardSpacing * entries.length;
-        const available = Math.max(160, width - 2 * edgeMargin - 30 - fixed);
+        const available = Math.max(160, availableWidth - 2 * edgeMargin - 30 - fixed);
         const total = entries.reduce((sum, e) => sum + e.deskW, 0);
         const shrink = total > available ? available / total : 1;
 
@@ -300,15 +274,6 @@ Item {
         return Math.max(lo, Math.min(hi, v));
     }
 
-    function indexOf(address) {
-        for (let i = 0; i < winModel.count; i++) {
-            if (winModel.get(i).address === address) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
     function prettyName(cls) {
         if (!cls) {
             return "window";
@@ -341,10 +306,8 @@ Item {
         };
     }
 
-    function contains(r, px, py, inset) {
-        const ix = r.w * (inset ?? 0);
-        const iy = r.h * (inset ?? 0);
-        return px >= r.x + ix && px <= r.x + r.w - ix && py >= r.y + iy && py <= r.y + r.h - iy;
+    function contains(r, px, py) {
+        return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
     }
 
     function rectOf(o) {
@@ -358,13 +321,10 @@ Item {
 
     function tiledWindowsOf(w) {
         const list = [];
-        for (let i = 0; i < winModel.count; i++) {
-            const o = winModel.get(i);
-            if (o.wsId === w.wsId && !o.floating && !o.fullscreen) {
-                list.push(Object.assign({
-                    index: i,
-                    address: o.address
-                }, rectOf(o)));
+        for (let i = 0; i < windowRepeater.count; ++i) {
+            const o = windowRepeater.itemAt(i);
+            if (o?.wsId === w.wsId && !o.floating && !o.fullscreen) {
+                list.push(o);
             }
         }
         return list;
@@ -415,6 +375,119 @@ Item {
         return edges;
     }
 
+    function updateWorkspaceDrag(card, x) {
+        if (!workspaceDrag) {
+            const entries = layout.entries.filter(e => e.wsId > 0);
+            const from = entries.findIndex(e => e.wsId === card.wsId);
+            const cards = {};
+            for (let i = 0; i < cardRepeater.count; ++i) {
+                const item = cardRepeater.itemAt(i);
+                if (item.wsId > 0) {
+                    cards[item.wsId] = item;
+                }
+            }
+            liftedCard = card;
+            movingCards = cards;
+            workspaceDrag = {
+                entries,
+                from,
+                to: from,
+                startWidth: width
+            };
+            card.carrying = true;
+        }
+
+        const d = workspaceDrag;
+        const deskWidth = d.entries[d.from].deskW;
+        const first = d.entries[0];
+        const last = d.entries[d.entries.length - 1];
+        card.previewX = clamp(x, first.x, last.x + last.deskW - deskWidth);
+        const to = Overview.insertionIndex(d.entries, d.from, d.to, card.previewX);
+        if (to === d.to) {
+            return;
+        }
+
+        d.to = to;
+        const step = deskWidth + cardSpacing;
+        d.entries.forEach((e, i) => {
+            if (i === d.from) {
+                return;
+            }
+            const shift = i > d.from && i <= to ? -step : i < d.from && i >= to ? step : 0;
+            movingCards[e.wsId].previewX = e.x + shift;
+        });
+    }
+
+    function endWorkspaceDrag(cancelled) {
+        const d = workspaceDrag;
+        if (!d) {
+            return;
+        }
+        if (!cancelled && d.from !== d.to) {
+            const path = Overview.workspacePath(d.entries, d.from, d.to);
+            requiredEpoch = Math.max(requiredEpoch, HyprState.reorderWorkspaces(path));
+            commitWorkspaceOrder(path);
+        }
+
+        // Unpin only after the new slots exist. The dragged card glides the
+        // remaining distance and its neighbors continue their current slides.
+        for (const card of Object.values(movingCards)) {
+            card.carrying = false;
+            card.previewX = NaN;
+        }
+        workspaceDrag = null;
+        Qt.callLater(finishWorkspaceMotion);
+        finishInteraction();
+    }
+
+    function commitWorkspaceOrder(path) {
+        const next = Overview.rotatedIds(path);
+        const cards = Object.assign({}, movingCards);
+        for (const id of path)
+            cards[next[id]] = movingCards[id];
+        movingCards = cards;
+
+        desks = Overview.reorderDesks(desks, next);
+        for (const model of [wsModel, winModel]) {
+            for (let i = 0; i < model.count; ++i) {
+                const id = next[model.get(i).wsId];
+                if (id) {
+                    model.setProperty(i, "wsId", id);
+                }
+            }
+        }
+    }
+
+    function finishWorkspaceMotion() {
+        if (workspaceDrag) {
+            return;
+        }
+        const cards = Object.values(movingCards);
+        if (cards.length && !cards.some(card => card?.sliding)) {
+            liftedCard = null;
+            movingCards = {};
+        }
+    }
+
+    // The model is frozen during a drag. Group the existing delegates once
+    // and use their bound rectangles for hit testing, including after a resize.
+    function dropCandidates(dragged) {
+        const groups = {};
+        for (let i = 0; i < windowRepeater.count; ++i) {
+            const w = windowRepeater.itemAt(i);
+            if (!w || w === dragged) {
+                continue;
+            }
+            if (!groups[w.wsId]) {
+                groups[w.wsId] = [];
+            }
+            groups[w.wsId].push(w);
+        }
+        for (const group of Object.values(groups))
+            group.sort((a, b) => b.floating - a.floating || a.focusHistoryId - b.focusHistoryId);
+        return groups;
+    }
+
     function hitTest(px, py, dragged) {
         const buttonWs = anchorItem.workspaceAt ? anchorItem.workspaceAt(windowLayer, px, py) : null;
         if (buttonWs) {
@@ -437,48 +510,23 @@ Item {
         }
 
         for (const e of layout.entries) {
-            const card = {
-                x: e.x,
-                y: e.y - headerH,
-                w: e.deskW,
-                h: e.deskH + headerH
-            };
-            if (!contains(card, px, py)) {
+            if (px < e.x || px > e.x + e.deskW || py < e.y - headerH || py > e.y + e.deskH) {
                 continue;
             }
 
-            // floating first, then most recently focused (focusHistoryId 0 = latest)
-            let hit = null;
-            let hitRect = null;
-            let best = Infinity;
-            for (let i = 0; i < winModel.count; i++) {
-                const o = winModel.get(i);
-                if (o.wsId !== e.wsId || o.address === dragged.address) {
-                    continue;
-                }
-                const r = windowRect(o.wsId, o.gx, o.gy, o.gw, o.gh);
-                if (!r || !contains(r, px, py)) {
-                    continue;
-                }
-                const rank = (o.floating ? 0 : 1000) + o.focusHistoryId;
-                if (rank < best) {
-                    best = rank;
-                    hit = o;
-                    hitRect = r;
-                }
-            }
-
+            const hit = dragInfo.candidates[e.wsId]?.find(w => w.target && contains(w.target, px, py));
             const sameWorkspace = e.wsId === dragged.wsId;
             // Hyprland refuses to swap fullscreen windows
             if (hit && !hit.floating && !hit.fullscreen && !dragged.floating && !dragged.fullscreen) {
-                if (sameWorkspace || contains(hitRect, px, py, 0.22)) {
-                    return {
-                        type: "swap",
-                        wsId: e.wsId,
-                        address: hit.address,
-                        cls: hit.cls
-                    };
-                }
+                const side = e.tiledLayout === "dwindle" ? Overview.zoneAt(hit.target, px, py) : "center";
+                return {
+                    type: side === "center" ? "swap" : "split",
+                    side,
+                    index: hit.index,
+                    wsId: e.wsId,
+                    address: hit.address,
+                    cls: hit.cls
+                };
             }
 
             if (sameWorkspace) {
@@ -503,6 +551,13 @@ Item {
             return "";
         }
         switch (t.type) {
+        case "split":
+            return ({
+                    left: "Left of",
+                    right: "Right of",
+                    top: "Above",
+                    bottom: "Below"
+                })[t.side] + " " + prettyName(t.cls);
         case "swap":
             return `Swap with ${prettyName(t.cls)}`;
         case "move":
@@ -516,141 +571,127 @@ Item {
     }
 
     function beginDrag(w, px, py) {
+        pointer = Qt.point(px, py);
         dragInfo = {
+            candidates: dropCandidates(w),
             address: w.address,
-            offX: px - w.vx,
-            offY: py - w.vy,
+            offX: px - w.x,
+            offY: py - w.y,
             origin: {
-                x: w.vx,
-                y: w.vy,
-                w: w.vw,
-                h: w.vh
+                x: w.x,
+                y: w.y,
+                w: w.width,
+                h: w.height
             }
         };
-        pointer = Qt.point(px, py);
     }
 
     function updateDrag(w, px, py) {
-        w.vx = px - dragInfo.offX;
-        w.vy = py - dragInfo.offY;
         pointer = Qt.point(px, py);
         // a new object on every move would re-run every window's and card's bindings
         const target = hitTest(px, py, w);
-        if (JSON.stringify(target) !== JSON.stringify(dropTarget)) {
+        if (target?.type !== dropTarget?.type || target?.wsId !== dropTarget?.wsId || target?.address !== dropTarget?.address || target?.side !== dropTarget?.side || target?.viaButton !== dropTarget?.viaButton) {
             dropTarget = target;
         }
     }
 
     function endDrag(w, px, py, cancelled) {
-        const target = cancelled ? null : hitTest(px, py, w);
+        if (!cancelled) {
+            updateDrag(w, px, py);
+        }
+        const target = cancelled ? null : dropTarget;
+        dropTarget = null;
         if (target) {
             commitDrop(w, target);
         }
-
         dragInfo = null;
-        dropTarget = null;
-        w.rebind();
         finishInteraction();
     }
 
-    function updateWindow(index, values) {
-        if (index >= 0) {
-            winModel.set(index, values);
-        }
-    }
-
-    function dropGeometry(w, e, keepRealSize) {
+    function moveGeometry(w, e, viaButton) {
         const m = e.mon;
-        const gw = keepRealSize ? w.gw : w.vw / e.scale;
-        const gh = keepRealSize ? w.gh : w.vh / e.scale;
-        const gx = m.x + (w.vx - e.x) / e.scale;
-        const gy = m.y + (w.vy - e.y) / e.scale;
-        return {
-            gx: clamp(gx, m.x, m.x + Math.max(0, m.width - Math.min(gw, m.width))),
-            gy: clamp(gy, m.y, m.y + Math.max(0, m.height - Math.min(gh, m.height))),
-            gw: Math.min(gw, m.width),
-            gh: Math.min(gh, m.height)
-        };
-    }
+        if (viaButton && !w.floating) {
+            return {
+                gx: m.x + m.width / 4,
+                gy: m.y + m.height / 4,
+                gw: m.width / 2,
+                gh: m.height / 2
+            };
+        }
 
-    // a floating window keeps its size and relative spot on another monitor, kept on screen
-    function carriedGeometry(w, m) {
-        const from = layout.byId[w.wsId]?.mon ?? m;
-        const gw = Math.min(w.gw, m.width);
-        const gh = Math.min(w.gh, m.height);
+        const gw = Math.min(m.width, w.floating ? w.gw : w.width / e.scale);
+        const gh = Math.min(m.height, w.floating ? w.gh : w.height / e.scale);
+        // Button drops carry a floating window's relative position across monitors.
+        const from = layout.byId[w.wsId].mon;
+        const x = viaButton ? (w.gx - from.x) / from.width * m.width : (w.x - e.x) / e.scale;
+        const y = viaButton ? (w.gy - from.y) / from.height * m.height : (w.y - e.y) / e.scale;
         return {
-            gx: m.x + clamp((w.gx - from.x) / from.width * m.width, 0, m.width - gw),
-            gy: m.y + clamp((w.gy - from.y) / from.height * m.height, 0, m.height - gh),
+            gx: m.x + clamp(x, 0, m.width - gw),
+            gy: m.y + clamp(y, 0, m.height - gh),
             gw,
             gh
         };
     }
 
+    // Delegate indices stay valid until finishInteraction allows the next sync.
     function commitDrop(w, t) {
-        const index = indexOf(w.address);
-        let epoch = 0;
+        const from = w.wsId;
+        const epoch = applyDrop(w, t);
+        requiredEpoch = Math.max(requiredEpoch, epoch);
+        if (from !== t.wsId && (t.type === "move" || t.type === "split")) {
+            desks = desks.map(d => {
+                if (d.wsId !== from && d.wsId !== t.wsId) {
+                    return d;
+                }
+                return Object.assign({}, d, {
+                    count: d.count + (d.wsId === from ? -1 : 1)
+                });
+            });
+        }
+    }
 
-        if (t.type === "swap") {
-            const other = indexOf(t.address);
-            const a = winModel.get(index);
-            const b = winModel.get(other);
-            const ga = Object.assign({
-                wsId: a.wsId
-            }, rectOf(a));
-            const gb = Object.assign({
-                wsId: b.wsId
-            }, rectOf(b));
-            updateWindow(index, gb);
-            updateWindow(other, ga);
-            epoch = HyprState.swapWindows(w.address, t.address);
-        } else if (t.type === "move" || t.type === "reposition") {
-            const e = layout.byId[t.wsId];
-            if (!e) {
-                return;
+    function applyDrop(w, t) {
+        switch (t.type) {
+        case "new":
+            return HyprState.moveToWorkspace(w.address, nextWorkspace, null);
+        case "swap":
+            {
+                const original = Object.assign({
+                    wsId: w.wsId
+                }, rectOf(w));
+                winModel.set(w.index, Object.assign({
+                    wsId: t.wsId
+                }, rectOf(winModel.get(t.index))));
+                winModel.set(t.index, original);
+                return HyprState.swapWindows(w.address, t.address);
             }
-
-            let geo;
-            if (t.viaButton && w.floating) {
-                geo = carriedGeometry(w, e.mon);
-            } else if (t.viaButton) {
-                const m = e.mon;
-                geo = {
-                    gx: m.x + m.width * 0.25,
-                    gy: m.y + m.height * 0.25,
-                    gw: m.width * 0.5,
-                    gh: m.height * 0.5
-                };
-            } else {
-                geo = dropGeometry(w, e, w.floating);
+        case "split":
+            {
+                const epoch = HyprState.splitWindow(w.address, t.address, t.side, w.wsId, t.wsId);
+                const halves = Overview.splitTile(rectOf(winModel.get(t.index)), t.side);
+                winModel.set(t.index, halves.remaining);
+                winModel.set(w.index, Object.assign({
+                    wsId: t.wsId
+                }, halves.inserted));
+                return epoch;
             }
-
-            updateWindow(index, Object.assign({
-                wsId: t.wsId
-            }, geo));
-
-            if (t.type === "move") {
-                const floatingPos = w.floating && !w.fullscreen ? {
+        case "move":
+        case "reposition":
+            {
+                const geo = moveGeometry(w, layout.byId[t.wsId], t.viaButton);
+                winModel.set(w.index, Object.assign({
+                    wsId: t.wsId
+                }, geo));
+                if (t.type === "reposition") {
+                    return HyprState.moveFloating(w.address, geo.gx, geo.gy);
+                }
+                const pos = w.floating && !w.fullscreen ? {
                     x: geo.gx,
                     y: geo.gy
                 } : null;
-                epoch = HyprState.moveToWorkspace(w.address, HyprState.workspaceSelector(t.wsId), floatingPos);
-            } else {
-                epoch = HyprState.moveFloating(w.address, geo.gx, geo.gy);
+                return HyprState.moveToWorkspace(w.address, HyprState.workspaceSelector(t.wsId), pos);
             }
-        } else if (t.type === "new") {
-            let preserved = 0, highest = 0;
-            for (const ws of HyprState.workspaces) {
-                if (ws.persistent) {
-                    preserved++;
-                }
-                if (ws.id > highest) {
-                    highest = ws.id;
-                }
-            }
-            epoch = HyprState.moveToWorkspace(w.address, String(Math.max(preserved, highest) + 1), null);
         }
-
-        requiredEpoch = Math.max(requiredEpoch, epoch);
     }
 
     function beginResize(w, edge, px, py) {
@@ -662,10 +703,11 @@ Item {
         const hEdge = edge.includes("l") ? "l" : edge.includes("r") ? "r" : "";
         const vEdge = edge.includes("t") ? "t" : edge.includes("b") ? "b" : "";
         const links = [];
+        const tiled = w.floating ? [] : tiledWindowsOf(w);
 
         if (w.floating) {
             links.push({
-                index: indexOf(w.address),
+                index: w.index,
                 address: w.address,
                 orig: rectOf(w),
                 l: hEdge === "l",
@@ -679,7 +721,7 @@ Item {
             const lineX = hEdge === "l" ? w.gx : hEdge === "r" ? w.gx + w.gw : null;
             const lineY = vEdge === "t" ? w.gy : vEdge === "b" ? w.gy + w.gh : null;
 
-            const touching = tiledWindowsOf(w).map(o => ({
+            const touching = tiled.map(o => ({
                         o,
                         l: lineX !== null && Math.abs(o.gx - lineX) < tol,
                         r: lineX !== null && Math.abs(o.gx + o.gw - lineX) < tol,
@@ -694,10 +736,10 @@ Item {
                     index: c.o.index,
                     address: c.o.address,
                     orig: rectOf(c.o),
-                    l: c.l && onX.includes(c),
-                    r: c.r && onX.includes(c),
-                    t: c.t && onY.includes(c),
-                    b: c.b && onY.includes(c)
+                    l: c.l && onX.has(c),
+                    r: c.r && onX.has(c),
+                    t: c.t && onY.has(c),
+                    b: c.b && onY.has(c)
                 };
                 if (link.l || link.r || link.t || link.b) {
                     links.push(link);
@@ -705,12 +747,11 @@ Item {
             }
         }
 
-        const tiled = w.floating ? [] : tiledWindowsOf(w);
         resizeInfo = {
             address: w.address,
             floating: w.floating,
             mon: e.mon,
-            layoutName: HyprState.workspaces.find(ws => ws.id === w.wsId)?.layout ?? "",
+            layoutName: e.tiledLayout,
             bounds: {
                 x0: Math.min(...tiled.map(o => o.gx)),
                 x1: Math.max(...tiled.map(o => o.gx + o.gw)),
@@ -731,14 +772,14 @@ Item {
 
     function chained(candidates, spanOf, start) {
         let lo = start[0], hi = start[1];
-        const chain = [];
+        const chain = new Set();
         let grew = true;
         while (grew) {
             grew = false;
             for (const c of candidates) {
                 const span = spanOf(c);
-                if (!chain.includes(c) && Math.min(span[1], hi) - Math.max(span[0], lo) > 0) {
-                    chain.push(c);
+                if (!chain.has(c) && Math.min(span[1], hi) - Math.max(span[0], lo) > 0) {
+                    chain.add(c);
                     lo = Math.min(lo, span[0]);
                     hi = Math.max(hi, span[1]);
                     grew = true;
@@ -789,26 +830,12 @@ Item {
         }
 
         for (const l of r.links) {
-            let gx = l.orig.gx, gy = l.orig.gy, gw = l.orig.gw, gh = l.orig.gh;
-            if (l.l) {
-                gx += dx;
-                gw -= dx;
-            }
-            if (l.r) {
-                gw += dx;
-            }
-            if (l.t) {
-                gy += dy;
-                gh -= dy;
-            }
-            if (l.b) {
-                gh += dy;
-            }
+            const o = l.orig;
             winModel.set(l.index, {
-                gx,
-                gy,
-                gw,
-                gh
+                gx: o.gx + (l.l ? dx : 0),
+                gy: o.gy + (l.t ? dy : 0),
+                gw: o.gw + (l.r ? dx : 0) - (l.l ? dx : 0),
+                gh: o.gh + (l.b ? dy : 0) - (l.t ? dy : 0)
             });
         }
 
@@ -843,11 +870,7 @@ Item {
 
         let best = null;
         let bestLength = -1;
-        for (const l of r.links) {
-            const onDivider = axis === "x" ? (l.l || l.r) : (l.t || l.b);
-            if (!onDivider) {
-                continue;
-            }
+        for (const l of onDivider) {
             const length = axis === "x" ? l.orig.gh : l.orig.gw;
             const bonus = l.address === r.address ? 1 : 0;
             if (length + bonus > bestLength) {
@@ -917,13 +940,12 @@ Item {
     }
 
     function createWorkspace() {
-        HyprState.focusWorkspace("emptym");
+        HyprState.focusWorkspace(nextWorkspace);
     }
 
     // mapToItem() isn't tracked by bindings: read its inputs to re-evaluate
     readonly property real anchorCenterX: {
         anchorItem.x;
-        anchorItem.width;
         width;
         return anchorItem.mapToItem(root, anchorItem.width / 2, 0).x;
     }
@@ -984,14 +1006,6 @@ Item {
             width: root.layout.width
             height: root.layout.height
 
-            Repeater {
-                model: wsModel
-
-                delegate: OverviewCard {
-                    overview: root
-                }
-            }
-
             Item {
                 id: newSlot
 
@@ -1049,27 +1063,95 @@ Item {
                 }
             }
 
-            Rectangle {
-                visible: root.dragInfo !== null
-                x: root.dragInfo?.origin.x ?? 0
-                y: root.dragInfo?.origin.y ?? 0
-                width: root.dragInfo?.origin.w ?? 0
-                height: root.dragInfo?.origin.h ?? 0
-                radius: 3
-                color: Qt.rgba(1, 1, 1, 0.07)
-                border.width: 1
-                border.color: Qt.rgba(1, 1, 1, 0.35)
-            }
-
             Item {
                 id: windowLayer
                 anchors.fill: parent
 
+                // Cards and windows share a stacking context so the lifted
+                // workspace covers every part of the cards passing beneath it.
                 Repeater {
+                    id: cardRepeater
+                    model: wsModel
+
+                    delegate: OverviewCard {
+                        overview: root
+                    }
+                }
+
+                Rectangle {
+                    visible: root.dragInfo !== null
+                    x: root.dragInfo?.origin.x ?? 0
+                    y: root.dragInfo?.origin.y ?? 0
+                    width: root.dragInfo?.origin.w ?? 0
+                    height: root.dragInfo?.origin.h ?? 0
+                    radius: 3
+                    color: Qt.rgba(1, 1, 1, 0.07)
+                    border.width: 1
+                    border.color: Qt.rgba(1, 1, 1, 0.35)
+                }
+
+                Repeater {
+                    id: windowRepeater
                     model: winModel
 
                     delegate: OverviewWindow {
                         overview: root
+                    }
+                }
+            }
+
+            Rectangle {
+                id: indicator
+                z: 1500
+                readonly property var targetRect: {
+                    const t = root.dropTarget;
+                    if (t?.side) {
+                        const r = windowRepeater.itemAt(t.index)?.target;
+                        return r ? Overview.zoneRect(r, t.side) : null;
+                    }
+                    if (t?.type === "new") {
+                        return root.layout.newCard;
+                    }
+                    if (t?.type === "move" && root.layout.byId[t.wsId]?.count === 0) {
+                        const e = root.layout.byId[t.wsId];
+                        return {
+                            x: e.x,
+                            y: e.y,
+                            w: e.deskW,
+                            h: e.deskH
+                        };
+                    }
+                    return null;
+                }
+
+                // One animation keeps all four edges in sync.
+                property rect box
+                onTargetRectChanged: {
+                    if (targetRect) {
+                        box = Qt.rect(targetRect.x, targetRect.y, targetRect.w, targetRect.h);
+                    }
+                }
+                x: box.x
+                y: box.y
+                width: box.width
+                height: box.height
+                opacity: targetRect ? 1 : 0
+                visible: opacity > 0
+                color: "#665ccfff"
+                border.color: "#dbf8ff"
+                border.width: 2
+                radius: 3
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: 80
+                    }
+                }
+                Behavior on box {
+                    enabled: indicator.visible
+                    PropertyAnimation {
+                        duration: 120
+                        easing.type: Easing.OutCubic
                     }
                 }
             }

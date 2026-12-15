@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
 import QtQuick
+import "../utils/overview.js" as Overview
 
 Singleton {
     id: root
@@ -225,6 +226,10 @@ Singleton {
 
     function renderClassic(op) {
         switch (op.op) {
+        case "preselect":
+            return `layoutmsg preselect ${op.side}`;
+        case "float":
+            return `${op.enabled ? "setfloating" : "settiled"} address:${op.address}`;
         case "moveToWorkspace":
             return `movetoworkspacesilent ${op.workspace},address:${op.address}`;
         case "moveTo":
@@ -250,6 +255,10 @@ Singleton {
     function renderLua(op) {
         const win = luaWindow(op.address);
         switch (op.op) {
+        case "preselect":
+            return `hl.dsp.layout(${luaString("preselect " + op.side)})`;
+        case "float":
+            return `hl.dsp.window.float({ window = ${win}, action = "${op.enabled ? "enable" : "disable"}" })`;
         case "moveToWorkspace":
             return `hl.dsp.window.move({ window = ${win}, workspace = ${luaString(op.workspace)}, follow = false })`;
         case "moveTo":
@@ -273,13 +282,19 @@ Singleton {
     }
 
     // restoreCursor: focusing and swapping warp the pointer
-    function dispatch(ops, restoreCursor) {
+    function dispatch(ops, restoreCursor, requiredWindows = []) {
         const list = Array.isArray(ops) ? ops : [ops];
 
         if (lua) {
             let chunk = list.map(op => `hl.dispatch(${renderLua(op)})`).join("; ");
             if (restoreCursor) {
                 chunk = `local p = hl.get_cursor_pos(); ${chunk}; if p then hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y })) end`;
+            }
+            // A tile may disappear while the overview is holding its snapshot.
+            // Check before changing focus, floating state or Dwindle preselection.
+            if (requiredWindows.length) {
+                const present = requiredWindows.map(a => `hl.get_window(${luaWindow(a)})`).join(" and ");
+                chunk = `if not (${present}) then return end; ${chunk}`;
             }
             return enqueue(["hyprctl", "eval", chunk]);
         }
@@ -395,6 +410,100 @@ Singleton {
                 })));
     }
 
+    function reorderWorkspaces(path) {
+        if (!lua) {
+            const next = Overview.rotatedIds(path);
+            const ops = clients.filter(c => next[c.wsId]).map(c => ({
+                        op: "moveToWorkspace",
+                        address: c.address,
+                        workspace: String(next[c.wsId])
+                    }));
+            return ops.length ? dispatch(ops) : epoch;
+        }
+
+        // Free the source ID, shift each neighbor into the vacancy, then
+        // insert the original workspace. Keep the whole rotation in one call.
+        return enqueue(["hyprctl", "eval", `
+            local ids = { ${path.join(", ")} }
+            for _, id in ipairs(ids) do
+                if not hl.get_workspace(tostring(id)) then return end
+            end
+            local spare = math.max(ids[1], ids[#ids]) + 1
+            while hl.get_workspace(tostring(spare)) do spare = spare + 1 end
+            local function change(from, to)
+                return hl.dispatch(hl.dsp.workspace.change_id({ workspace = tostring(from), id = to })).ok
+            end
+            if not change(ids[1], spare) then return end
+            table.insert(ids, spare)
+            for i = 2, #ids do
+                if not change(ids[i], ids[i - 1]) then
+                    for j = i - 1, 2, -1 do change(ids[j - 1], ids[j]) end
+                    change(spare, ids[1])
+                    return
+                end
+            end
+        `]);
+    }
+
+    function splitWindow(address, target, side, fromId, toId) {
+        const ops = [];
+        // Moving to the same workspace is a no-op. Detach and reinsert
+        // the tile so Dwindle applies the preselection to the focused leaf.
+        if (fromId === toId) {
+            ops.push({
+                op: "float",
+                address,
+                enabled: true
+            });
+        }
+        ops.push({
+            op: "focusWindow",
+            address: target
+        }, {
+            op: "preselect",
+            side
+        });
+        if (fromId === toId) {
+            ops.push({
+                op: "float",
+                address,
+                enabled: false
+            });
+        } else {
+            ops.push({
+                op: "moveToWorkspace",
+                address,
+                workspace: workspaceSelector(toId)
+            });
+        }
+        ops.push({
+            op: "preselect",
+            side: "cancel"
+        });
+
+        // Restore the destination monitor as well as the original focus.
+        const dest = workspaces.find(w => w.id === toId);
+        const monitor = monitors.find(m => m.id === dest?.monitorId);
+        if (monitor && monitor.activeWorkspaceId !== toId) {
+            ops.push({
+                op: "focusWorkspace",
+                workspace: workspaceSelector(monitor.activeWorkspaceId)
+            });
+        }
+        if (focusedAddress && (focusedAddress !== address || fromId === toId)) {
+            ops.push({
+                op: "focusWindow",
+                address: focusedAddress
+            });
+        } else if (activeWorkspaceSelector()) {
+            ops.push({
+                op: "focusWorkspace",
+                workspace: activeWorkspaceSelector()
+            });
+        }
+        return dispatch(ops, true, [address, target]);
+    }
+
     function swapWindows(a, b) {
         if (lua) {
             const ops = [
@@ -412,7 +521,7 @@ Singleton {
                     address: other
                 });
             }
-            return dispatch(ops, true);
+            return dispatch(ops, true, [a, b]);
         }
 
         // classic swapwindow acts on the focused window: focus one that's already showing, if
@@ -526,12 +635,21 @@ Singleton {
         onTriggered: root.refresh()
     }
 
+    // Quickshell does not update its workspace associations on ID changes.
+    function refreshAssociations() {
+        Hyprland.refreshWorkspaces();
+        Hyprland.refreshMonitors();
+        Hyprland.refreshToplevels();
+    }
+
     Connections {
         target: Hyprland
-        enabled: root.live
 
         function onRawEvent(event) {
-            if (root.titleWatchers === 0 && (event.name === "windowtitle" || event.name === "windowtitlev2")) {
+            if (event.name === "changeworkspaceid") {
+                Qt.callLater(root.refreshAssociations);
+            }
+            if (!root.live || (root.titleWatchers === 0 && (event.name === "windowtitle" || event.name === "windowtitlev2"))) {
                 return;
             }
             root.scheduleRefresh();

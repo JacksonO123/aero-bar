@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell.Hyprland
 import QtQuick.Layouts
@@ -12,6 +14,7 @@ RowLayout {
     spacing: 8
 
     readonly property bool hovered: hoverHandler.hovered
+    readonly property var occupied: new Set(Hyprland.toplevels.values.map(t => t.workspace))
     property int highlightWorkspaceId: Constants.NO_WORKSPACE
     required property Flyout flyoutEl
     signal buttonClicked
@@ -24,7 +27,7 @@ RowLayout {
             }
             const p = button.mapFromItem(item, px, py);
             if (p.x >= -4 && p.y >= -6 && p.x <= button.width + 4 && p.y <= button.height + 6) {
-                return button.modelData;
+                return workspaceButtonsRepeater.model.values[i];
             }
         }
         return null;
@@ -43,7 +46,7 @@ RowLayout {
 
             required property var modelData
             property real isActive: frame.modelData.active
-            property real hasContent: frame.modelData.toplevels.values.length
+            property real hasContent: root.occupied.has(frame.modelData) ? 1 : 0
             property real highlightT: root.highlightWorkspaceId === HyprState.keyOf(frame.modelData) ? 1 : 0
 
             Behavior on isActive {
@@ -74,7 +77,7 @@ RowLayout {
             frameOpacity: 2 + frame.pressedT + (frame.hoverT / 2) + frame.highlightT
 
             onClicked: {
-                flyoutEl.close();
+                root.flyoutEl.close();
                 frame.modelData.activate();
                 root.buttonClicked();
             }
