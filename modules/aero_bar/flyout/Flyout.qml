@@ -16,6 +16,7 @@ Item {
     property bool glass: false
 
     property bool pinned: false
+    property bool closing: false
 
     property int holdCount: 0
 
@@ -38,6 +39,8 @@ Item {
     }
 
     Behavior on targetHeight {
+        // Follow an expanding pane directly instead of chasing each frame.
+        enabled: root.closing || !root.pane?.animatesHeight
         Glide {}
     }
 
@@ -107,10 +110,13 @@ Item {
     }
 
     function close() {
+        // Enable the glide before clearing current triggers the height binding.
+        closing = true;
         // current first: the app pane reads `pinned` while it's showing
         current = null;
         last = null;
         pinned = false;
+        closing = false;
         // after pinned = false, which restarts the timer via onKeepOpenChanged
         closeTimer.stop();
     }
@@ -132,8 +138,10 @@ Item {
         anchors.bottom: parent.bottom
         width: root.targetWidth
         height: root.targetHeight
-        // the (1 - scale) term offsets scaling toward the bottom-right corner
-        x: Math.max(root.edgeMargin, Math.min(root.windowWidth - frame.width - root.edgeMargin, root.anchorX - frame.width / 2 - (frame.width / 2) * (1 - frame.scale)))
+        // Compensate for scaling around the bottom-right corner.
+        readonly property real alignedX: root.anchorX - width * (1 - scale / 2)
+        // Fractional tray positions would resample the entire masked content layer.
+        x: Math.round(Math.max(root.edgeMargin, Math.min(root.windowWidth - frame.width - root.edgeMargin, alignedX)))
         scale: root.current === null ? 0.75 : 1
         transformOrigin: Item.BottomRight
 

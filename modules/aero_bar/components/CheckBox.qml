@@ -5,6 +5,7 @@ Item {
 
     property bool checked: false
     property alias text: label.text
+    property alias textColor: label.color
 
     signal toggled(bool checked)
 

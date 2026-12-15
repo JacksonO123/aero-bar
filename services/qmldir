@@ -1,5 +1,7 @@
 singleton Apps Apps.qml
 singleton Clock Clock.qml
+singleton Bedtime Bedtime.qml
+NightLight 1.0 NightLight.qml
 singleton Media Media.qml
 singleton Audio Audio.qml
 singleton HyprState HyprState.qml

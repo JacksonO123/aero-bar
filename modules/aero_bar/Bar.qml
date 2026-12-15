@@ -128,6 +128,15 @@ Variants {
                     flyoutEl: flyout
                 }
 
+                FlyoutButton {
+                    id: bedtimeButton
+                    flyoutEl: flyout
+                    MoonGlyph {
+                        anchors.centerIn: parent
+                        monochrome: true
+                    }
+                }
+
                 Time {
                     id: clockButton
                     anchors.top: parent.top
@@ -168,6 +177,10 @@ Variants {
 
             NotificationsPane {
                 owner: actionCenter
+            }
+
+            BedtimePane {
+                owner: bedtimeButton
             }
 
             NetworkPane {

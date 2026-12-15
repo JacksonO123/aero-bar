@@ -18,6 +18,7 @@ import "modules/aero_bar/spotlight"
 ShellRoot {
     Spotlight {}
     Bar {}
+    BedtimeScreen {}
     StartMenu {}
     ThemeDialog {}
     WallpaperDialog {}

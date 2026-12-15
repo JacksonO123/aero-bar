@@ -11,6 +11,7 @@ FlyoutPane {
 
     required property var flyoutEl
     property bool devicesOpen: false
+    animatesHeight: deviceResize.running
 
     readonly property real padding: 12
     readonly property real innerWidth: width - padding * 2
@@ -166,156 +167,168 @@ FlyoutPane {
         width: root.innerWidth
         spacing: 6
 
-        Item {
-            id: deviceCard
+        // Include the gap in the reveal so it doesn't pop in on the first frame.
+        Column {
             width: parent.width
-            height: 50
 
-            readonly property bool switchable: root.sinks.length > 1
+            Item {
+                id: deviceCard
+                width: parent.width
+                height: 50
 
-            HotTrack {
-                anchors.fill: parent
-                hot: deviceCard.switchable && (deviceMouse.containsMouse || root.devicesOpen)
-            }
-
-            GlossySpeaker {
-                x: 7
-                anchors.verticalCenter: parent.verticalCenter
-                width: 30
-                height: 38
-                muted: Audio.muted
-            }
-
-            Column {
-                x: 48
-                width: parent.width - x - 26
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 1
-
-                Text {
-                    width: parent.width
-                    text: Audio.deviceName
-                    elide: Text.ElideRight
-                    color: "#1e2f40"
-                    font.pixelSize: 12
-                    font.bold: true
+                readonly property bool switchable: root.sinks.length > 1
+                onSwitchableChanged: {
+                    if (!switchable)
+                        root.devicesOpen = false;
                 }
 
-                Text {
-                    width: parent.width
-                    text: Audio.muted ? "Muted" : deviceCard.switchable ? "Default output · click to change" : "Default output device"
-                    elide: Text.ElideRight
-                    color: Audio.muted ? "#b3261e" : "#6b7785"
-                    font.pixelSize: 10
+                HotTrack {
+                    anchors.fill: parent
+                    hot: deviceCard.switchable && (deviceMouse.containsMouse || root.devicesOpen)
+                }
+
+                GlossySpeaker {
+                    x: 7
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 30
+                    height: 38
+                    muted: Audio.muted
+                }
+
+                Column {
+                    x: 48
+                    width: parent.width - x - 26
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 1
+
+                    Text {
+                        width: parent.width
+                        text: Audio.deviceName
+                        elide: Text.ElideRight
+                        color: "#1e2f40"
+                        font.pixelSize: 12
+                        font.bold: true
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: Audio.muted ? "Muted" : deviceCard.switchable ? "Default output · click to change" : "Default output device"
+                        elide: Text.ElideRight
+                        color: Audio.muted ? "#b3261e" : "#6b7785"
+                        font.pixelSize: 10
+                    }
+                }
+
+                MediaGlyph {
+                    visible: deviceCard.switchable
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 8
+                    height: 9
+                    kind: "play"
+                    rotation: root.devicesOpen ? -90 : 90
+                    color: "#4d6377"
+                    shadow: false
+
+                    Behavior on rotation {
+                        NumberAnimation {
+                            duration: 160
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                }
+
+                MouseArea {
+                    id: deviceMouse
+                    anchors.fill: parent
+                    enabled: deviceCard.switchable
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.devicesOpen = !root.devicesOpen
                 }
             }
 
-            MediaGlyph {
-                visible: deviceCard.switchable
-                anchors.right: parent.right
-                anchors.rightMargin: 10
-                anchors.verticalCenter: parent.verticalCenter
-                width: 8
-                height: 9
-                kind: "play"
-                rotation: root.devicesOpen ? -90 : 90
-                color: "#4d6377"
-                shadow: false
+            Item {
+                width: parent.width
+                property real listHeight: root.devicesOpen ? deviceList.implicitHeight : 0
+                height: Math.round(listHeight)
+                clip: true
+                visible: height > 0
 
-                Behavior on rotation {
+                Behavior on listHeight {
                     NumberAnimation {
-                        duration: 160
+                        id: deviceResize
+                        duration: 180
                         easing.type: Easing.OutCubic
                     }
                 }
-            }
 
-            MouseArea {
-                id: deviceMouse
-                anchors.fill: parent
-                enabled: deviceCard.switchable
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.devicesOpen = !root.devicesOpen
-            }
-        }
+                Column {
+                    id: deviceList
+                    topPadding: content.spacing
+                    width: parent.width
 
-        Item {
-            width: parent.width
-            height: root.devicesOpen ? deviceList.implicitHeight : 0
-            clip: true
-            visible: height > 0
-
-            Behavior on height {
-                NumberAnimation {
-                    duration: 180
-                    easing.type: Easing.OutCubic
-                }
-            }
-
-            Column {
-                id: deviceList
-                width: parent.width
-
-                Repeater {
-                    model: ScriptModel {
-                        values: root.sinks
-                    }
-
-                    Item {
-                        id: sinkRow
-                        required property var modelData
-                        readonly property bool current: modelData === Audio.sink
-
-                        width: deviceList.width
-                        height: 30
-
-                        HotTrack {
-                            anchors.fill: parent
-                            anchors.leftMargin: 18
-                            hot: sinkMouse.containsMouse
+                    Repeater {
+                        model: ScriptModel {
+                            values: root.sinks
                         }
 
-                        Loader {
-                            x: 28
-                            anchors.verticalCenter: parent.verticalCenter
-                            active: sinkRow.current
+                        Item {
+                            id: sinkRow
+                            required property var modelData
+                            readonly property bool current: modelData === Audio.sink
 
-                            sourceComponent: GlassOrb {
-                                size: 12
+                            width: deviceList.width
+                            height: 30
+
+                            HotTrack {
+                                anchors.fill: parent
+                                anchors.leftMargin: 18
+                                hot: sinkMouse.containsMouse
                             }
-                        }
 
-                        Rectangle {
-                            x: 28
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 12
-                            height: 12
-                            radius: 6
-                            visible: !sinkRow.current
-                            color: "#f4f6f8"
-                            border.color: "#8e9caa"
-                        }
+                            Loader {
+                                x: 28
+                                anchors.verticalCenter: parent.verticalCenter
+                                active: sinkRow.current
 
-                        Text {
-                            x: 48
-                            width: parent.width - x - 8
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: Audio.nameOf(sinkRow.modelData)
-                            elide: Text.ElideRight
-                            color: "#1e2f40"
-                            font.pixelSize: 11
-                            font.bold: sinkRow.current
-                        }
+                                sourceComponent: GlassOrb {
+                                    size: 12
+                                }
+                            }
 
-                        MouseArea {
-                            id: sinkMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                Pipewire.preferredDefaultAudioSink = sinkRow.modelData;
-                                root.devicesOpen = false;
+                            Rectangle {
+                                x: 28
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 12
+                                height: 12
+                                radius: 6
+                                visible: !sinkRow.current
+                                color: "#f4f6f8"
+                                border.color: "#8e9caa"
+                            }
+
+                            Text {
+                                x: 48
+                                width: parent.width - x - 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: Audio.nameOf(sinkRow.modelData)
+                                elide: Text.ElideRight
+                                color: "#1e2f40"
+                                font.pixelSize: 11
+                                font.bold: sinkRow.current
+                            }
+
+                            MouseArea {
+                                id: sinkMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    Pipewire.preferredDefaultAudioSink = sinkRow.modelData;
+                                    root.devicesOpen = false;
+                                }
                             }
                         }
                     }
