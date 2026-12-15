@@ -65,7 +65,7 @@ Singleton {
     Component.onCompleted: Qt.callLater(checkWarning)
 
     readonly property NightLight nightLight: NightLight {
-        temperature: saved.temperature
+        preferredTemperature: saved.temperature
         onSaveTemperature: kelvin => saved.temperature = kelvin
     }
 }

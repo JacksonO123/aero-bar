@@ -6,7 +6,8 @@ import Quickshell.Io
 Scope {
     id: root
 
-    required property int temperature
+    required property int preferredTemperature
+    property int temperature: preferredTemperature
     signal saveTemperature(int kelvin)
 
     property int panesOpen: 0
@@ -19,6 +20,18 @@ Scope {
     function poll() {
         if (!busy && !query.running)
             query.running = true;
+    }
+
+    Timer {
+        id: startup
+        property int remaining: 6
+        running: remaining > 0 && !root.active
+        repeat: true
+        interval: 500
+        onTriggered: {
+            remaining--;
+            root.poll();
+        }
     }
 
     Timer {
@@ -38,9 +51,20 @@ Scope {
                 if (root.busy)
                     return;
                 const kelvin = Number(text.trim());
+                const wasActive = root.active;
                 root.active = Number.isFinite(kelvin) && kelvin > 0;
-                if (root.active)
+                if (!root.active) {
+                    root.temperature = root.preferredTemperature;
+                    return;
+                }
+
+                startup.remaining = 0;
+                if (!wasActive && kelvin === 4000 && kelvin !== root.preferredTemperature) {
+                    root.temperature = root.preferredTemperature;
+                    root.applyTemperature();
+                } else {
                     root.temperature = kelvin;
+                }
             }
         }
     }
@@ -55,6 +79,11 @@ Scope {
     Process {
         id: control
         onExited: refresh.restart()
+    }
+
+    function applyTemperature() {
+        control.command = ["hyprctl", "hyprsunset", "temperature", String(temperature)];
+        control.running = true;
     }
 
     function toggle() {
@@ -85,10 +114,8 @@ Scope {
                 return;
             }
             root.saveTemperature(root.temperature);
-            if (root.active) {
-                control.command = ["hyprctl", "hyprsunset", "temperature", String(root.temperature)];
-                control.running = true;
-            }
+            if (root.active)
+                root.applyTemperature();
         }
     }
 }
