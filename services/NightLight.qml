@@ -86,6 +86,27 @@ Scope {
         control.running = true;
     }
 
+    // Control Center restores Hyprsunset at login and shares this file with Wi-Fi and Bluetooth.
+    FileView {
+        id: loginState
+        path: Quickshell.env("HOME") + "/.config/jotto-utils/control-center/state"
+        blockAllReads: true
+        blockWrites: true
+
+        function saveSunset(enabled) {
+            reload();
+            const current = text();
+            if (!loaded)
+                return;
+            const setting = "sunset=" + enabled;
+            const updated = /^sunset=/m.test(current)
+                ? current.replace(/^sunset=.*$/gm, setting)
+                : current.trimEnd() + "\n" + setting + "\n";
+            if (updated !== current)
+                setText(updated);
+        }
+    }
+
     function toggle() {
         if (control.running || (!active && refresh.running))
             return;
@@ -98,6 +119,7 @@ Scope {
         }
         // Edits made before the next poll must follow the requested state.
         active = !active;
+        loginState.saveSunset(active);
     }
 
     function setStrength(value) {

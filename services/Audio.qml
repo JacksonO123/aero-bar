@@ -15,7 +15,7 @@ Singleton {
 
     property real maxVolume: 1.0
 
-    property int panesOpen: 0
+    property int panesInUse: 0
 
     function nameOf(node) {
         return node.description || node.nickname || node.name;

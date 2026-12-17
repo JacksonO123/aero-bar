@@ -32,8 +32,9 @@ FlyoutPane {
 
     OpenCounter {
         target: Audio
-        counter: "panesOpen"
-        when: root.active
+        counter: "panesInUse"
+        // Hovering the taskbar speaker opens this pane even for wheel changes.
+        when: root.active && (root.flyoutEl.aeroframe.hovered || master.dragging)
     }
 
     // Pipewire node properties are only valid while tracked

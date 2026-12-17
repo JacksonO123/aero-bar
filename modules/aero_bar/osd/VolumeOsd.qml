@@ -20,7 +20,7 @@ Scope {
             settle.restart();
             return;
         }
-        if (settle.running || !Audio.available || Audio.panesOpen > 0) {
+        if (settle.running || !Audio.available || Audio.panesInUse > 0) {
             return;
         }
         root.shown = true;
@@ -43,8 +43,8 @@ Scope {
             root.poke();
         }
 
-        function onPanesOpenChanged() {
-            if (Audio.panesOpen > 0) {
+        function onPanesInUseChanged() {
+            if (Audio.panesInUse > 0) {
                 root.shown = false;
             }
         }
