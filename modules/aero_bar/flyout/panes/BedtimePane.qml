@@ -175,6 +175,21 @@ FlyoutPane {
         BedtimeSection {
             expanded: Bedtime.daily.enabled
 
+            BedtimeSection {
+                expanded: Bedtime.inSleepPeriod
+                Row {
+                    spacing: 10
+                    bottomPadding: 9
+                    PushButton {
+                        text: Bedtime.awake ? "Resume alerts" : "I’m awake"
+                        onClicked: Bedtime.toggleAwake()
+                    }
+                    Label {
+                        text: Bedtime.awake ? "Alerts stopped for this night" : "Stop this night’s alerts"
+                    }
+                }
+            }
+
             Item {
                 width: parent.width
                 height: page.y + page.height + 7

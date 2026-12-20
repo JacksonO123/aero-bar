@@ -16,7 +16,9 @@ Singleton {
     readonly property bool overridden: night.base !== undefined
     readonly property double slot: Schedule.slot(now, night.start)
     readonly property double nextReminder: slot + Schedule.interval
-    readonly property bool showing: daily.enabled && now >= night.start && slot !== saved.dismissed
+    readonly property bool inSleepPeriod: daily.enabled && now >= night.start
+    readonly property bool awake: saved.awakeStart === night.start
+    readonly property bool showing: inSleepPeriod && !awake && slot !== saved.dismissed
                                     && !SessionEnd.active && !LockState.locked
 
     FileView {
@@ -35,6 +37,7 @@ Singleton {
             property var exception: null
             property double warned: 0
             property double dismissed: 0
+            property double awakeStart: 0
             property int temperature: 4000
         }
     }
@@ -46,6 +49,11 @@ Singleton {
 
     function setException(value) {
         saved.exception = value;
+    }
+
+    function toggleAwake() {
+        if (inSleepPeriod)
+            saved.awakeStart = awake ? 0 : night.start;
     }
 
     function snooze() {
